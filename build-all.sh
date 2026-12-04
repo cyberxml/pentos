@@ -79,12 +79,20 @@ echo "==> PentOS Full Build Orchestrator (Version: ${PENTOS_VERSION})"
 echo "======================================================================"
 
 # ------------------------------------------------------------------------------
-# 0. Ensure STIG Ansible Role Submodules Are Initialized
+# 0. Ensure STIG Submodules & Ephemeral SSH Provisioning Keypair Exist
 # ------------------------------------------------------------------------------
 if [ ! -f "${PROJECT_ROOT}/lockdowns/ansible/cs10-stig/tasks/main.yml" ] || \
    [ ! -f "${PROJECT_ROOT}/lockdowns/ansible/ubuntu24-stig/tasks/main.yml" ]; then
     echo "==> Initializing STIG Ansible role git submodules..."
     git -C "${PROJECT_ROOT}" submodule update --init --recursive
+fi
+
+if [ ! -f "${PROJECT_ROOT}/keys/pentos" ] || [ ! -f "${PROJECT_ROOT}/keys/pentos.pub" ]; then
+    echo "==> Generating local ED25519 SSH keypair in keys/pentos (gitignored)..."
+    mkdir -p "${PROJECT_ROOT}/keys"
+    ssh-keygen -t ed25519 -N "" -C "pentos@local" -f "${PROJECT_ROOT}/keys/pentos"
+    chmod 600 "${PROJECT_ROOT}/keys/pentos"
+    chmod 644 "${PROJECT_ROOT}/keys/pentos.pub"
 fi
 
 CHECKSUMS_TO_VERIFY=()

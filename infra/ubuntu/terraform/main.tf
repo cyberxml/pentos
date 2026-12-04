@@ -26,7 +26,9 @@ resource "libvirt_volume" "ubuntu_test_vm_disk" {
 resource "libvirt_cloudinit_disk" "ubuntu_commoninit" {
   name      = "ubuntu-commoninit.iso"
   pool      = var.pool_name
-  user_data = file("${path.module}/cloud-init.cfg")
+  user_data = templatefile("${path.module}/cloud-init.cfg", {
+    ssh_public_key = trimspace(file("${path.module}/../../../keys/pentos.pub"))
+  })
 }
 
 # Ephemeral Test VM Definition for Ubuntu 24.04 LTS
