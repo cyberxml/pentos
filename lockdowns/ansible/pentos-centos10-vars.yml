@@ -1,0 +1,37 @@
+---
+# ==============================================================================
+# lockdowns/ansible/pentos-centos10-vars.yml
+# PentOS variable overrides for stigready/cs10-stig (DISA RHEL 10 STIG)
+#
+# Preserves Live USB bootability, GNOME Workstation / Anaconda usability,
+# USB/SDR hardware support, and PentOS operator workflows while maximizing
+# DISA RHEL 10 / CentOS Stream 10 STIG compliance.
+# ==============================================================================
+
+# USB / Live USB / SDR hardware support:
+# Do NOT generate a static usbguard policy at image build time (would block
+# keyboards, mice, Live USB media, RTL-SDR, and HackRF attached later).
+cs10stig_usbguard_generate_policy: false
+cs10stig_service_usbguard_enabled: false
+
+# USB mass storage (RHEL-10-700850): MUST remain enabled for Live USB boot
+cs10stig_kernel_module_usb_storage_disabled: false
+
+# GNOME Workstation Desktop (RHEL-10-200080 / RHEL-10-700940):
+# Preserve GDM and graphical.target for Live Desktop & Workstation images
+cs10stig_package_gdm_removed: false
+cs10stig_xwindows_runlevel_target: false
+
+# Wireless interfaces (RHEL-10-700870): keep Wi-Fi enabled for Live USB laptops
+# and wireless security assessments
+cs10stig_wireless_disable_interfaces: false
+
+# Preserve script/tool execution in /home, /tmp, and /var/tmp for operators
+# and Ansible/pentest workflows
+cs10stig_mount_option_home_noexec: false
+cs10stig_mount_option_tmp_noexec: false
+cs10stig_mount_option_var_tmp_noexec: false
+
+# Avoid dropping to single-user mode on Live USB / small overlay if audit fills
+# (space_left_action remains default 'email' to satisfy RHEL-10-500205)
+var_auditd_admin_space_left_action: syslog

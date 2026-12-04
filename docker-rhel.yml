@@ -1,0 +1,35 @@
+# ==============================================================================
+# PentOS RHEL 10 Container Compose Specification
+# Mirrors the PentOS RHEL 10 Golden Image workstation environment
+# ==============================================================================
+
+services:
+  pentos:
+    build:
+      context: .
+      dockerfile: Dockerfile.centos10
+    image: pentos-centos10:latest
+    container_name: pentos-centos10
+    hostname: pentos
+    user: penne
+    working_dir: /home/penne
+    stdin_open: true
+    tty: true
+    environment:
+      - TERM=xterm-256color
+      - LANG=en_US.UTF-8
+      - LC_ALL=en_US.UTF-8
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - SYS_PTRACE
+    security_opt:
+      - seccomp:unconfined
+    volumes:
+      - ./workspace:/home/penne/workspace:rw
+      - ./infra/common/output:/opt/pentos/output:rw
+    # Enable USB passthrough for Software Defined Radio (RTL-SDR / HackRF) if available
+    # devices:
+    #   - /dev/bus/usb:/dev/bus/usb
+    network_mode: host
+    restart: unless-stopped

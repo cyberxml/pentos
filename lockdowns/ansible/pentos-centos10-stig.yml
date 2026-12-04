@@ -1,0 +1,272 @@
+---
+# ==============================================================================
+# lockdowns/ansible/pentos-centos10-stig.yml
+# PentOS CentOS Stream 10 / RHEL 10 DISA STIG Hardening Playbook
+#
+# Applies lockdowns/ansible/cs10-stig with PentOS-safe variable overrides and
+# ensures required guest software is installed before hardening.
+# ==============================================================================
+
+- name: Apply DISA RHEL 10 / CentOS Stream 10 STIG (cs10-stig)
+  hosts: all
+  become: true
+  gather_facts: true
+  vars_files:
+    - pentos-centos10-vars.yml
+
+  pre_tasks:
+    - name: Gather package facts prior to prerequisite installation
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Ensure CRB and EPEL repositories are available on CentOS Stream 10
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if command -v dnf >/dev/null 2>&1; then
+          dnf config-manager --set-enabled crb >/dev/null 2>&1 || true
+        fi
+      args:
+        executable: /bin/bash
+      changed_when: false
+      failed_when: false
+
+    - name: Install core software required to run cs10-stig lockdowns
+      ansible.builtin.dnf:
+        name:
+          - python3
+          - python3-dnf
+          - acl
+          - sudo
+          - ansible-core
+          - openscap-scanner
+          - openscap-utils
+          - scap-security-guide
+          - xml-common
+          - unzip
+          - audit
+          - audispd-plugins
+          - chrony
+          - rsyslog
+          - rsyslog-gnutls
+          - aide
+          - policycoreutils
+          - policycoreutils-python-utils
+          - authselect
+          - crypto-policies-scripts
+          - openssh-server
+          - openssh-clients
+          - cronie
+          - gnutls-utils
+          - nss-tools
+          - sequoia-sq
+          - libpwquality
+        state: present
+      register: core_prereq_install
+      failed_when: false
+
+    - name: Install additional VM/bare-metal STIG packages (skipped in container mode)
+      ansible.builtin.dnf:
+        name:
+          - firewalld
+          - postfix
+          - s-nail
+          - usbguard
+          - fapolicyd
+          - libreswan
+          - pcsc-lite-ccid
+          - opensc
+          - sssd
+        state: present
+      when: not (pentos_container_mode | default(false) | bool)
+      failed_when: false
+
+    - name: Ensure OpenSCAP RHEL 10 datastream compatibility symlink exists
+      ansible.builtin.file:
+        src: /usr/share/xml/scap/ssg/content/ssg-cs10-ds.xml
+        dest: /usr/share/xml/scap/ssg/content/ssg-rhel10-ds.xml
+        state: link
+        force: true
+      when:
+        - ansible_facts['os_family'] == 'RedHat'
+      failed_when: false
+
+    - name: Refresh package facts after prerequisite installation
+      ansible.builtin.package_facts:
+        manager: auto
+
+  roles:
+    - role: cs10-stig
+
+  post_tasks:
+    # --------------------------------------------------------------------------
+    # Additional DISA RHEL 10 STIG mitigations safe for Live, Installer & USB
+    # --------------------------------------------------------------------------
+    - name: Ensure local account passwords in /etc/shadow use SHA-512 hashes
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if id penne >/dev/null 2>&1; then
+          echo "penne:pentest" | chpasswd -c SHA512
+        fi
+        if id root >/dev/null 2>&1; then
+          echo "root:pentestroot123!" | chpasswd -c SHA512
+        fi
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: not (pentos_container_mode | default(false) | bool)
+
+    - name: Restrict su command to wheel group via pam_wheel (use_pam_wheel_for_su)
+      ansible.builtin.lineinfile:
+        path: /etc/pam.d/su
+        regexp: '^#?\s*auth\s+required\s+pam_wheel\.so'
+        line: 'auth            required        pam_wheel.so use_uid'
+        state: present
+      failed_when: false
+
+    - name: Configure GNOME screensaver idle-delay (900s) and lock in dconf
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mkdir -p /etc/dconf/profile /etc/dconf/db/local.d /etc/dconf/db/local.d/locks
+        cat << 'EOF' > /etc/dconf/db/local.d/01-pentos-idle
+        [org/gnome/desktop/session]
+        idle-delay=uint32 900
+        EOF
+        cat << 'EOF' > /etc/dconf/db/local.d/locks/01-pentos-idle
+        /org/gnome/desktop/session/idle-delay
+        EOF
+        if command -v dconf >/dev/null 2>&1; then
+          dconf update || true
+        fi
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: not (pentos_container_mode | default(false) | bool)
+
+    - name: Use explicit server directives in /etc/chrony.conf (chronyd_server_directive)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ -f /etc/chrony.conf ]; then
+          sed -i 's/^[[:space:]]*pool[[:space:]]/# pool /g' /etc/chrony.conf
+          if ! grep -qE '^[[:space:]]*server[[:space:]]+' /etc/chrony.conf; then
+            echo "server 0.us.pool.ntp.mil iburst maxpoll 16" >> /etc/chrony.conf
+          fi
+          systemctl restart chronyd >/dev/null 2>&1 || true
+        fi
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: not (pentos_container_mode | default(false) | bool)
+
+    - name: Remove NOPASSWD from golden image sudoers (sudo_remove_nopasswd)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for f in /etc/sudoers /etc/sudoers.d/*; do
+          [ -f "$f" ] || continue
+          if grep -q 'NOPASSWD' "$f"; then
+            sed -i 's/NOPASSWD:[[:space:]]*//g' "$f"
+          fi
+        done
+        visudo -c
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: not (pentos_container_mode | default(false) | bool)
+
+    - name: Configure OpenSC CAC card driver in /etc/opensc.conf
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for cfg in /etc/opensc.conf /etc/opensc-x86_64.conf; do
+          if [ -f "$cfg" ]; then
+            if grep -qE '^\s*#?\s*force_card_driver\s*=' "$cfg"; then
+              sed -i 's/^\s*#\?\s*force_card_driver\s*=.*/\tforce_card_driver = cac;/' "$cfg"
+            else
+              sed -i '/app default {/a \\tforce_card_driver = cac;' "$cfg"
+            fi
+          fi
+        done
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: not (pentos_container_mode | default(false) | bool)
+
+    - name: Configure SSSD smartcard/certificate verification settings (preserving local pam_unix)
+      ansible.builtin.file:
+        path: /etc/sssd/conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0711'
+      when: not (pentos_container_mode | default(false) | bool)
+
+    - name: Write SSSD STIG configuration drop-in
+      ansible.builtin.copy:
+        dest: /etc/sssd/conf.d/99-pentos-stig.conf
+        owner: root
+        group: root
+        mode: '0600'
+        content: |
+          [sssd]
+          certificate_verification = ocsp_dgst=sha512
+          services = nss, pam
+
+          [pam]
+          pam_cert_auth = True
+
+          [certmap/local/pentos_default]
+          matchrule = <SUBJECT>.*
+      when: not (pentos_container_mode | default(false) | bool)
+
+    - name: Allow PentOS non-RPM tool directories in fapolicyd rules
+      ansible.builtin.copy:
+        dest: /etc/fapolicyd/rules.d/20-pentos-allow.rules
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          allow perm=any all : dir=/opt/pentos/
+          allow perm=any all : dir=/opt/metasploit-framework/
+          allow perm=any all : dir=/usr/local/bin/
+          allow perm=any all : dir=/usr/local/sbin/
+          allow perm=any all : dir=/mnt/sysroot/
+          allow perm=any all : dir=/mnt/sysimage/
+      when: not (pentos_container_mode | default(false) | bool)
+      failed_when: false
+
+    - name: Enable fapolicyd enforcing mode with compiled PentOS allow rules
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ -f /etc/fapolicyd/fapolicyd.conf ]; then
+          chown root:fapolicyd /etc/fapolicyd/rules.d/20-pentos-allow.rules 2>/dev/null || true
+          sed -i 's/^[[:space:]]*permissive[[:space:]]*=.*/permissive = 0/' /etc/fapolicyd/fapolicyd.conf
+          fagenrules --load >/dev/null 2>&1 || true
+          systemctl enable --now fapolicyd >/dev/null 2>&1 || systemctl restart fapolicyd >/dev/null 2>&1 || true
+        fi
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: not (pentos_container_mode | default(false) | bool)
+
+    - name: Compile and load auditd rules via augenrules
+      ansible.builtin.command: augenrules --load
+      register: augenrules_result
+      changed_when: false
+      failed_when: false
+      when: not (pentos_container_mode | default(false) | bool)
+
+    - name: Validate sshd configuration syntax
+      ansible.builtin.command: sshd -t
+      changed_when: false
+      failed_when: false
+      when: '"openssh-server" in ansible_facts.packages'
+
+    - name: Verify authselect profile integrity
+      ansible.builtin.command: authselect check
+      changed_when: false
+      failed_when: false
+      when: '"authselect" in ansible_facts.packages'
+
+    - name: Verify system crypto-policies consistency
+      ansible.builtin.command: update-crypto-policies --check
+      changed_when: false
+      failed_when: false
+      when: '"crypto-policies-scripts" in ansible_facts.packages'

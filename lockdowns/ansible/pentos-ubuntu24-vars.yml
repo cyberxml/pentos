@@ -1,0 +1,23 @@
+---
+# ==============================================================================
+# lockdowns/ansible/pentos-ubuntu24-vars.yml
+# PentOS variable overrides for StigForge/ComplianceAsCode ubuntu24-stig role
+#
+# Preserves USB device & Live USB bootability, laptop Wi-Fi/Bluetooth,
+# GNOME/Calamares usability, and operator workflows while maximizing
+# DISA Ubuntu 24.04 LTS STIG compliance.
+# ==============================================================================
+
+# USB mass storage (UBTU-24-300039 / SV-270718):
+# NEVER blacklist or disable USB storage / USB devices (required for Live USB
+# boot, USB-C docks, SDR dongles, and external storage).
+ubuntu24stig_UBTU_24_300039: false
+ubuntu24stig_kernel_module_usb_storage_disabled: false
+
+# Wireless interfaces (UBTU-24-600230):
+# Keep Wi-Fi and Bluetooth enabled for laptop/mobile pentesting hardware.
+ubuntu24stig_UBTU_24_600230: false
+ubuntu24stig_wireless_disable_interfaces: false
+
+# Time synchronization: use public/USNO NTP instead of cloud-only metadata
+var_multiple_time_servers: tick.usno.navy.mil,tock.usno.navy.mil

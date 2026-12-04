@@ -1,0 +1,13 @@
+- ai install
+  - ollama install
+  - antigravity
+- pt docs
+  - hacktricks
+  - ptes
+- Ubuntu 
+  - Installer left panel menu is not rendered correctly (black text on black background)
+  - weird logo
+  - tool menu
+- Centos
+  - penne user creation / password 
+  - tool menu

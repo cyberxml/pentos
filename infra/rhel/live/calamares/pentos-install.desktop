@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Install PentOS CentOS 10
+GenericName=Live System Installer
+Comment=Permanently install PentOS CentOS 10 security operating system to hard disk or SSD
+Exec=/usr/local/bin/pentos-installer
+Icon=org.fedoraproject.AnacondaInstaller
+Terminal=false
+StartupNotify=true
+Categories=System;Settings;
+Keywords=installer;system;anaconda;pentos;centos;rhel;

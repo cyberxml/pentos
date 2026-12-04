@@ -1,0 +1,6 @@
+[submodule "lockdowns/ansible/cs10-stig"]
+	path = lockdowns/ansible/cs10-stig
+	url = https://github.com/stigready/cs10-stig
+[submodule "lockdowns/ansible/ubuntu24-stig"]
+	path = lockdowns/ansible/ubuntu24-stig
+	url = https://github.com/stigready/ubuntu24-stig

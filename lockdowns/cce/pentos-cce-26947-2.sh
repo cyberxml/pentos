@@ -1,2 +1,0 @@
-chown root /etc/shadow
-

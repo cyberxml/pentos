@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# PentOS CentOS 10 Live GUI Installer Launcher (Anaconda Live)
+set -e
+
+# Allow root client connection to active user's Xwayland / X11 display
+if command -v xhost >/dev/null 2>&1; then
+    xhost +si:localuser:root >/dev/null 2>&1 || true
+fi
+
+# Stop fapolicyd during Live installation so Anaconda can run chroot tools/libs
+# inside /mnt/sysroot (fapolicyd remains enabled for the installed SSD on boot)
+sudo systemctl stop fapolicyd >/dev/null 2>&1 || true
+
+# Ensure root has a dedicated, writable XDG runtime directory with 0700 permissions
+export XDG_RUNTIME_DIR="/tmp/runtime-root"
+sudo mkdir -p "${XDG_RUNTIME_DIR}"
+sudo chmod 0700 "${XDG_RUNTIME_DIR}"
+sudo chown 0:0 "${XDG_RUNTIME_DIR}"
+
+# Detect LiveOS base block device created by dracut dmsquash-live
+LIVE_DEV=""
+for candidate in /dev/mapper/live-base /dev/mapper/live-osimg-min /dev/mapper/live-rw; do
+    if [ -b "${candidate}" ]; then
+        LIVE_DEV="${candidate}"
+        break
+    fi
+done
+
+# Unset penne's user DBUS_SESSION_BUS_ADDRESS so root doesn't get rejected by UID 1000's bus
+# and wrap in dbus-run-session if available so Anaconda's screensaver inhibitor has a root-owned bus
+DBUS_WRAP=()
+if command -v dbus-run-session >/dev/null 2>&1; then
+    DBUS_WRAP=(dbus-run-session --)
+fi
+
+# Invoke Anaconda directly under dbus-run-session (bypass /usr/sbin/liveinst, which
+# resets the D-Bus environment and triggers Broken pipe (44) in inhibit_screensaver()).
+exec sudo -E env -u DBUS_SESSION_BUS_ADDRESS GDK_BACKEND=x11 XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR}" \
+    LIVE_BLOCK="${LIVE_DEV}" "${DBUS_WRAP[@]}" /usr/sbin/anaconda --liveinst --graphical \
+    ${LIVE_DEV:+--method="liveos://${LIVE_DEV}"} "$@"

@@ -1,0 +1,309 @@
+---
+# ==============================================================================
+# lockdowns/ansible/pentos-ubuntu24-stig.yml
+# PentOS Ubuntu 24.04 LTS DISA STIG V1R6 Hardening Playbook
+#
+# Applies the ubuntu24-stig (StigForge / ComplianceAsCode SSG) Ansible role
+# with PentOS-safe variable overrides, installs required guest prerequisites,
+# and applies targeted DISA V1R6 post-tasks for the 21 V1R5->V1R6 drift items.
+# ==============================================================================
+
+- name: Apply DISA Ubuntu 24.04 LTS STIG (ubuntu24-stig + V1R6 delta)
+  hosts: all
+  become: true
+  gather_facts: true
+  vars_files:
+    - pentos-ubuntu24-vars.yml
+
+  pre_tasks:
+    - name: Update APT package cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install guest prerequisites required by Ansible and ubuntu24-stig
+      ansible.builtin.apt:
+        name:
+          - python3
+          - python3-apt
+          - acl
+          - sudo
+          - ufw
+          - auditd
+          - audispd-plugins
+          - chrony
+          - rsyslog
+          - libpam-pwquality
+          - vlock
+          - aide
+          - aide-common
+          - apparmor
+          - apparmor-utils
+          - unattended-upgrades
+        state: present
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - name: Ensure UFW allows SSH (22/tcp) before firewall activation
+      community.general.ufw:
+        rule: allow
+        port: '22'
+        proto: tcp
+
+  roles:
+    - role: ubuntu24-stig
+
+  post_tasks:
+    # --------------------------------------------------------------------------
+    # PentOS Operational Protections (Chrony + USB)
+    # --------------------------------------------------------------------------
+    - name: Replace AWS link-local NTP (169.254.169.123) with routable STIG NTP server
+      ansible.builtin.replace:
+        path: /etc/chrony/chrony.conf
+        regexp: '^server 169\.254\.169\.123.*$'
+        replace: 'server tick.usno.navy.mil prefer iburst maxpoll 16'
+      register: chrony_replaced
+      failed_when: false
+
+    - name: Restart chrony if NTP server was updated
+      ansible.builtin.systemd_service:
+        name: chrony
+        state: restarted
+      when: chrony_replaced is changed
+      failed_when: false
+
+    - name: Ensure no usb-storage modprobe blacklist exists (protect USB devices & Live USB)
+      ansible.builtin.file:
+        path: /etc/modprobe.d/usb-storage.conf
+        state: absent
+
+    # --------------------------------------------------------------------------
+    # DISA V1R6 Delta 1: SSH Daemon & Client FIPS 140-3 Ciphers & MACs
+    # (SV-270667, SV-270668, SV-270670, SV-270671)
+    # --------------------------------------------------------------------------
+    - name: Enforce DISA V1R6 FIPS 140-3 SSH daemon & client Ciphers and MACs
+      ansible.builtin.shell: |
+        set -euo pipefail
+        V1R6_CIPHERS="aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes128-ctr"
+        V1R6_MACS="hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256"
+
+        # Clean conflicting Ciphers/MACs from drop-ins and main sshd_config
+        for f in /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; do
+          [ -f "$f" ] || continue
+          sed -i -E '/^\s*Ciphers\s+/Id; /^\s*MACs\s+/Id' "$f"
+        done
+        printf '\nCiphers %s\nMACs %s\n' "${V1R6_CIPHERS}" "${V1R6_MACS}" >> /etc/ssh/sshd_config
+
+        # Clean conflicting Ciphers/MACs from ssh_config and drop-ins
+        for f in /etc/ssh/ssh_config /etc/ssh/ssh_config.d/*.conf; do
+          [ -f "$f" ] || continue
+          sed -i -E '/^\s*Ciphers\s+/Id; /^\s*MACs\s+/Id' "$f"
+        done
+        printf '\nHost *\n    Ciphers %s\n    MACs %s\n' "${V1R6_CIPHERS}" "${V1R6_MACS}" >> /etc/ssh/ssh_config
+
+        sshd -t
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    # --------------------------------------------------------------------------
+    # DISA V1R6 Delta 2: GRUB audit=1 on both CMDLINE_LINUX & CMDLINE_LINUX_DEFAULT
+    # (SV-270676)
+    # --------------------------------------------------------------------------
+    - name: Ensure audit=1 is present in GRUB_CMDLINE_LINUX and GRUB_CMDLINE_LINUX_DEFAULT
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ -f /etc/default/grub ]; then
+          if ! grep -Eq '^GRUB_CMDLINE_LINUX=.*audit=1' /etc/default/grub; then
+            sed -i 's/^\(GRUB_CMDLINE_LINUX="[^"]*\)"/\1 audit=1"/' /etc/default/grub
+          fi
+          if ! grep -Eq '^GRUB_CMDLINE_LINUX_DEFAULT=.*audit=1' /etc/default/grub; then
+            sed -i 's/^\(GRUB_CMDLINE_LINUX_DEFAULT="[^"]*\)"/\1 audit=1"/' /etc/default/grub
+          fi
+          update-grub
+        fi
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    # --------------------------------------------------------------------------
+    # DISA V1R6 Delta 3: Rsyslog remote access monitoring (SV-270681)
+    # --------------------------------------------------------------------------
+    - name: Configure rsyslog remote access monitoring in 50-default.conf
+      ansible.builtin.blockinfile:
+        path: /etc/rsyslog.d/50-default.conf
+        create: true
+        mode: '0644'
+        marker: "# {mark} PENTOS DISA V1R6 REMOTE ACCESS MONITORING"
+        block: |
+          auth.*,authpriv.* /var/log/secure
+          daemon.* /var/log/messages
+      register: rsyslog_v1r6
+
+    - name: Restart rsyslog after remote access monitoring update
+      ansible.builtin.systemd_service:
+        name: rsyslog
+        state: restarted
+      when: rsyslog_v1r6 is changed
+      failed_when: false
+
+    # --------------------------------------------------------------------------
+    # DISA V1R6 Delta 4: GNOME GDM Login Banner (SV-270692)
+    # --------------------------------------------------------------------------
+    - name: Enable GNOME GDM login banner in greeter.dconf-defaults and dconf
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ -f /etc/gdm3/greeter.dconf-defaults ]; then
+          sed -i 's/^#\s*banner-message-enable=true/banner-message-enable=true/' /etc/gdm3/greeter.dconf-defaults
+          if ! grep -Eq '^banner-message-enable=true' /etc/gdm3/greeter.dconf-defaults; then
+            printf '\n[org/gnome/login-screen]\nbanner-message-enable=true\n' >> /etc/gdm3/greeter.dconf-defaults
+          fi
+        fi
+        mkdir -p /etc/dconf/db/gdm.d
+        cat << 'DCONFEOF' > /etc/dconf/db/gdm.d/01-banner-message
+        [org/gnome/login-screen]
+        banner-message-enable=true
+        DCONFEOF
+        command -v dconf >/dev/null 2>&1 && dconf update || true
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    # --------------------------------------------------------------------------
+    # DISA V1R6 Delta 5: Auditd V1R6 Rules & Immutability
+    # (SV-270715, SV-270778, SV-270799, SV-270814, SV-270815, SV-274870,
+    #  SV-288818, SV-270832)
+    # --------------------------------------------------------------------------
+    - name: Write DISA V1R6 auditd rules to /etc/audit/rules.d/90-pentos-v1r6-stig.rules
+      ansible.builtin.copy:
+        dest: /etc/audit/rules.d/90-pentos-v1r6-stig.rules
+        mode: '0640'
+        owner: root
+        group: root
+        content: |
+          # PentOS DISA Ubuntu 24.04 STIG V1R6 Audit Rules
+          -w /var/log/journal -p wa -k systemd_journal
+          -a always,exit -F path=/bin/su -F perm=x -F auid>=1000 -F auid!=-1 -k privileged-priv_change
+          -a always,exit -F path=/sbin/unix_update -F perm=x -F auid>=1000 -F auid!=-1 -k privileged-unix-update
+          -w /bin/kmod -p x -k modules
+          -w /usr/sbin/fdisk -p x -k fdisk
+          -w /etc/cron.d/ -p wa -k cronjobs
+          -w /var/spool/cron/ -p wa -k cronjobs
+          -a always,exit -F path=/usr/sbin/useradd -F perm=x -F auid>=1000 -F auid!=-1 -k privileged-useradd
+
+    - name: Ensure -e 2 immutability is the absolute last audit rule (99-finalize.rules)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for f in /etc/audit/rules.d/*.rules; do
+          [ -f "$f" ] || continue
+          [ "$(basename "$f")" = "99-finalize.rules" ] && continue
+          sed -i '/^\s*-e\s\+2\s*$/d' "$f"
+        done
+        printf '%s\n' '-e 2' > /etc/audit/rules.d/99-finalize.rules
+        chmod 0640 /etc/audit/rules.d/99-finalize.rules
+        chown root:root /etc/audit/rules.d/99-finalize.rules
+        augenrules --load || true
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    # --------------------------------------------------------------------------
+    # DISA V1R6 Delta 6: AIDE Cryptographic Integrity for Audit Tools (SV-270831)
+    # --------------------------------------------------------------------------
+    - name: Configure AIDE SHA-512 integrity rules for audit tools
+      ansible.builtin.copy:
+        dest: /etc/aide/aide.conf.d/90-stig_audit_tools
+        mode: '0644'
+        owner: root
+        group: root
+        content: |
+          # DISA Ubuntu 24.04 STIG V1R6 Audit Tools Integrity (SV-270831)
+          /usr/sbin/auditctl p+i+n+u+g+s+b+acl+xattrs+sha512
+          /usr/sbin/auditd p+i+n+u+g+s+b+acl+xattrs+sha512
+          /usr/sbin/ausearch p+i+n+u+g+s+b+acl+xattrs+sha512
+          /usr/sbin/aureport p+i+n+u+g+s+b+acl+xattrs+sha512
+          /usr/sbin/autrace p+i+n+u+g+s+b+acl+xattrs+sha512
+          /usr/sbin/augenrules p+i+n+u+g+s+b+acl+xattrs+sha512
+          /sbin/auditctl p+i+n+u+g+s+b+acl+xattrs+sha512
+          /sbin/auditd p+i+n+u+g+s+b+acl+xattrs+sha512
+          /sbin/ausearch p+i+n+u+g+s+b+acl+xattrs+sha512
+          /sbin/aureport p+i+n+u+g+s+b+acl+xattrs+sha512
+          /sbin/autrace p+i+n+u+g+s+b+acl+xattrs+sha512
+          /sbin/augenrules p+i+n+u+g+s+b+acl+xattrs+sha512
+
+    # --------------------------------------------------------------------------
+    # DISA V1R6 Delta 7: APT Remove Unused Dependencies & Kernels (SV-270773)
+    # --------------------------------------------------------------------------
+    - name: Configure APT unattended-upgrades to remove unused dependencies and kernels
+      ansible.builtin.blockinfile:
+        path: /etc/apt/apt.conf.d/50unattended-upgrades
+        create: true
+        mode: '0644'
+        marker: "// {mark} PENTOS DISA V1R6 APT CLEANUP"
+        block: |
+          Unattended-Upgrade::Remove-Unused-Dependencies "true";
+          Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+
+    # --------------------------------------------------------------------------
+    # DISA V1R6 Delta 8: /var/log File Permissions <= 0640 (SV-270756)
+    # --------------------------------------------------------------------------
+    - name: Enforce mode 0640 or stricter on /var/log files
+      ansible.builtin.shell: |
+        set -euo pipefail
+        find /var/log -perm /137 \
+          ! -name '*[bw]tmp' \
+          ! -name '*lastlog' \
+          ! -name 'history.log' \
+          ! -name 'eipp.log.xz' \
+          -type f -exec chmod 640 '{}' \; || true
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    # --------------------------------------------------------------------------
+    # DISA V1R6 Delta 9: Lock root account & non-interactive shells for system accounts
+    # (SV-270724, SV-288819)
+    # --------------------------------------------------------------------------
+    - name: Lock root account password to prevent direct root login
+      ansible.builtin.command: passwd -l root
+      changed_when: true
+
+    - name: Set /usr/sbin/nologin on non-root system accounts with interactive shells
+      ansible.builtin.shell: |
+        set -euo pipefail
+        while IFS=: read -r user _ uid _ _ _ shell; do
+          if [ "${uid}" -lt 1000 ] && [ "${user}" != "root" ] && [ "${user}" != "sync" ] && [ "${user}" != "shutdown" ] && [ "${user}" != "halt" ]; then
+            if grep -qx "${shell}" /etc/shells 2>/dev/null; then
+              usermod -s /usr/sbin/nologin "${user}"
+            fi
+          fi
+        done < /etc/passwd
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    # --------------------------------------------------------------------------
+    # DISA V1R6 Delta 10: Remove NOPASSWD from sudoers (SV-274868)
+    # (Retains password-authenticated sudo for penne)
+    # --------------------------------------------------------------------------
+    - name: Require password authentication for sudo (remove NOPASSWD)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for f in /etc/sudoers /etc/sudoers.d/*; do
+          [ -f "$f" ] || continue
+          if grep -q 'NOPASSWD' "$f"; then
+            sed -i 's/NOPASSWD://g; s/NOPASSWD//g' "$f"
+          fi
+        done
+        visudo -c
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Restore dbus-daemon-launch-helper ownership and setuid bit for system D-Bus activation
+      ansible.builtin.file:
+        path: /usr/lib/dbus-1.0/dbus-daemon-launch-helper
+        owner: root
+        group: messagebus
+        mode: '4754'
+      failed_when: false

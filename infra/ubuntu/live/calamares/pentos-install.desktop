@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Install PentOS Linux
+GenericName=Live System Installer
+Comment=Permanently install PentOS security operating system to hard disk or SSD
+Exec=/usr/local/bin/pentos-installer
+Icon=system-software-install
+Terminal=false
+StartupNotify=true
+Categories=System;Settings;
+Keywords=installer;system;calamares;pentos;

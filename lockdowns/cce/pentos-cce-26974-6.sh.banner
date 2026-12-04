@@ -1,1 +1,0 @@
-cat files/banner.txt > /etc/issue

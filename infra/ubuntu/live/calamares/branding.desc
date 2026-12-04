@@ -1,0 +1,32 @@
+# PentOS Calamares Branding Configuration
+---
+componentName:  pentos
+welcomeStyleCalamares: false
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 800px,520px
+windowPlacement: center
+
+strings:
+    productName:         PentOS Security Operating System
+    shortProductName:    PentOS
+    version:             v0.1.0
+    shortVersion:        v0.1.0
+    versionedName:       PentOS v0.1.0
+    shortVersionedName:  PentOS v0.1.0
+    bootloaderEntryName: PentOS
+    productUrl:          https://github.com/pentos
+    supportUrl:          https://github.com/pentos/issues
+    releaseNotesUrl:     https://github.com/pentos/releases
+
+images:
+    productLogo:         "banner.png"
+    productIcon:         "squid.png"
+    productWelcome:      "languages.png"
+
+style:
+   sidebar: "widget"
+   navigation: "widget"
+
+slideshow:               "show.qml"
+slideshowAPI: 2

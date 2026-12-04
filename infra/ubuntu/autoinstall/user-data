@@ -1,0 +1,40 @@
+#cloud-config
+autoinstall:
+  version: 1
+  source:
+    id: ubuntu-desktop-minimal
+    search_drivers: false
+  locale: en_US.UTF-8
+  keyboard:
+    layout: us
+  identity:
+    realname: PentOS Administrator
+    username: penne
+    password: "$6$pentos$iT8k.xXN2VUEOIXsZQv8vCfBnNeUntJoZpaxr4f1X0n.hoydx01uE8NPERgqZMTYEt3yLwD46iODkIxA6tBfN/"
+    hostname: pentos-ubuntu2404
+  ssh:
+    install-server: true
+    allow-pw: true
+    authorized-keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBN9J2kMf60hs/BqC282mJdDuMlPXFU96T/581KzVObJ pentos@local
+  network:
+    version: 2
+    ethernets:
+      default:
+        match:
+          name: "en*"
+        dhcp4: true
+  storage:
+    layout:
+      name: direct
+  packages:
+    - openssh-server
+    - sudo
+    - curl
+    - wget
+  late-commands:
+    - echo "penne ALL=(ALL) NOPASSWD:ALL" > /target/etc/sudoers.d/penne
+    - chmod 0440 /target/etc/sudoers.d/penne
+    - mkdir -p /target/etc/ssh/sshd_config.d
+    - echo "PasswordAuthentication yes" > /target/etc/ssh/sshd_config.d/01-permit-password.conf
+    - chmod 0600 /target/etc/ssh/sshd_config.d/01-permit-password.conf

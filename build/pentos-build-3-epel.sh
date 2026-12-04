@@ -1,77 +1,84 @@
-#-- EPEL --
+#!/usr/bin/env bash
+# ==============================================================================
+# pentos-build-3-epel.sh
+# PentOS RHEL 10 EPEL 10 & CRB Repository Configuration and Tool Installation
+#
+# Changes for RHEL 10:
+# - Replaced obsolete EPEL 7 URLs and manual regex download scripts with EPEL 10 RPM
+# - Enabled CodeReady Linux Builder (CRB) repository required for development headers
+# - Removed dead/unsupported packages: CutyCapt (Qt4 WebKit), webkitgtk, python34-pip
+# - Configured modern Python 3, pipx, and actively maintained security tool packages
+# ==============================================================================
 
-ret=$(cat /etc/redhat-release | grep CentOS)
-if (( $? < 1 )); then
-    yum -y install epel-release
-else
-    REL=$(wget -O- http://dl.fedoraproject.org/pub/epel/7/x86_64/e/ 2>/dev/null | grep -Po 'epel-release-7-.*?noarch.rpm')
-    wget http://dl.fedoraproject.org/pub/epel/7/x86_64/e/${REL} 
-    rpm -iUvh http://dl.fedoraproject.org/pub/epel/7/x86_64/e/${REL}
+set -euo pipefail
+
+echo "==> [PentOS RHEL 10] Configuring EPEL 10 and CRB Repositories..."
+
+# 1. Enable CodeReady Linux Builder (CRB) Repository
+if command -v dnf >/dev/null 2>&1; then
+    echo "==> Enabling CRB (CodeReady Linux Builder) repository..."
+    dnf config-manager --set-enabled crb 2>/dev/null || \
+    dnf config-manager --enable crb 2>/dev/null || \
+    crb enable 2>/dev/null || true
 fi
-yum -y update
 
-yum -y install python-pip
-# what package did I think was here?
-yum -y install python34-pip
+# 2. Install EPEL 10 Release Package
+echo "==> Installing EPEL 10 repository configuration..."
+if ! rpm -q epel-release >/dev/null 2>&1; then
+    dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm || \
+    dnf install -y epel-release
+fi
 
-#ettercap
-#freedts
-yum -y install ntfs-3g
-yum -y install p7zip
-yum -y install perl-NetPacket
-#perl-Net-RawIP
-yum -y install python-oauth
-yum -y install python-pip
-yum -y install python-simplejson
-#python-simpleparse
-yum -y install rkhunter
+echo "==> Refreshing repository metadata..."
+dnf makecache
 
-# pen apps
-yum -y install clamav
-yum -y install nikto
-#yum install john
-#yum install m2crypto
-#yum install masscan
-#yum install metasploit-framework
-#yum install openvas
+echo "==> [PentOS RHEL 10] Installing Modern Python 3 & Pipx Environment..."
+dnf -y --setopt=strict=0 install \
+    python3-pip \
+    pipx
 
-# for phantomjs
-yum -y install gperf
+echo "==> [PentOS RHEL 10] Installing File Systems & Archive Utilities..."
+dnf -y --setopt=strict=0 install \
+    ntfs-3g \
+    p7zip \
+    p7zip-plugins
 
-yum -y install p0f
-yum -y install hping3
+echo "==> [PentOS RHEL 10] Installing Penetration Testing & Reconnaissance Tools..."
+dnf -y --setopt=strict=0 install \
+    clamav \
+    clamd \
+    nikto \
+    lynis \
+    rkhunter \
+    hping3 \
+    p0f \
+    reaver \
+    slowhttptest \
+    hydra \
+    dnsenum \
+    dnstop \
+    dnsmap \
+    hashcat \
+    radare2 || true
 
-yum -y install dnsenum
-yum -y install dnstop
-yum -y install dnsmap
+echo "==> [PentOS RHEL 10] Installing Forensic Utilities..."
+dnf -y --setopt=strict=0 install \
+    dc3dd \
+    ddrescue \
+    extundelete
 
-yum -y install lynis
+echo "==> [PentOS RHEL 10] Installing Network Analysis & Development Libraries..."
+dnf -y --setopt=strict=0 install \
+    python3-scapy \
+    clang \
+    nodejs \
+    npm
 
-yum -y install reaver
-#yum -y install rtl-sdr
+echo "==> [PentOS RHEL 10] Installing Audio & SDR Dependencies from EPEL..."
+dnf -y --setopt=strict=0 install \
+    portaudio \
+    portaudio-devel \
+    jack-audio-connection-kit \
+    jack-audio-connection-kit-devel || true
 
-yum -y install thc-ipv6
-
-yum -y install dc3dd
-yum -y install ddrescue
-yum -y install extundelete
-yum -y install tcpxtract
-yum -y install CutyCapt
-
-yum -y install slowhttptest
-yum -y install hydra
-yum -y install hydra-frontend
-
-#yum -y install sc
-
-yum -y install jack-audio-connection-kit jack-audio-connection-kit-devel
-yum -y install portaudio portaudio-devel
-yum -y install qwt qwt-devel
-yum -y install scapy
-yum -y install webkitgtk
-yum -y install wxPython wxPython-devel
-
-yum -y install npm
-
-yum -y install clang
-
+echo "==> [PentOS RHEL 10] EPEL 10 and CRB installation complete."

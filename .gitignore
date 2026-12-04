@@ -1,1 +1,62 @@
+# Local environment & scratch
+.env/
 apps/*
+debug/
+
+# ISO and VM disk image artifacts (keep img/readme.txt & img/download-*.sh)
+img/*.iso
+img/*.qcow2
+img/*.img
+img/*.raw
+*.iso
+*.iso.sha256
+*.qcow2
+*.qcow2.sha256
+*.vmdk
+*.vdi
+
+# Packer, Libvirt & build output artifacts
+infra/common/output/
+infra/common/images/
+infra/output/
+infra/images/
+infra/*/packer/output/
+infra/*/packer/*.log
+packer_cache/
+serial-console.log
+
+# Generated OpenSCAP XML/HTML/log build outputs & downloaded SCAP benchmark ZIPs (keep AUDIT_SUMMARY.md)
+audit/*/*.xml
+audit/*/*.html
+audit/*/*.log
+audit/*/*.zip
+audit/*/datastream_path.txt
+audit/*/target_profile.txt
+
+# Terraform local state and plugins
+infra/rhel/terraform/.terraform/
+infra/rhel/terraform/.terraform.lock.hcl
+infra/rhel/terraform/terraform.tfstate*
+infra/ubuntu/terraform/.terraform/
+infra/ubuntu/terraform/.terraform.lock.hcl
+infra/ubuntu/terraform/terraform.tfstate*
+infra/terraform/.terraform/
+infra/terraform/.terraform.lock.hcl
+infra/terraform/terraform.tfstate*
+*.tfstate*
+
+# Python & test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Temporary / editor files
+*.log
+*.tmp
+*.swp
+*~
+
+# SSH and TLS Keys
+keys/
+*.key
+*.pem

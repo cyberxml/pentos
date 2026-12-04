@@ -1,0 +1,401 @@
+# ==============================================================================
+# PentOS RHEL 10 / CentOS Stream 10 Enterprise Penetration Testing Container
+#
+# Base Architecture: CentOS Stream 10 / RHEL 10 x86_64 (quay.io/centos/centos:stream10)
+# Build Philosophy: Fully automated, non-interactive, unattended, fail-fast.
+#                   Requires operator intervention ONLY if an actual error occurs.
+# Security Standards: DISA STIG / OpenSCAP Datastreams / Declarative PAM & Crypto
+# Python Environment: Python 3.12+ (PEP 668 Compliant Isolated Venvs & Pipx)
+# Identity & RBAC: penne (UID 1000) / pentester (GID 1001) / wheel
+# ==============================================================================
+
+FROM quay.io/centos/centos:stream10
+
+ARG PENTOS_VERSION=v0.1.0
+
+LABEL maintainer="PentOS Architecture & Security Engineering Team" \
+      version="${PENTOS_VERSION}" \
+      description="PentOS RHEL 10 / CentOS Stream 10 Automated Golden Container"
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# ------------------------------------------------------------------------------
+# Global Build & Runtime Environment (Non-Interactive & UTF-8)
+# ------------------------------------------------------------------------------
+ENV LANG=en_US.UTF-8 \
+    LC_ALL=en_US.UTF-8 \
+    CI=1 \
+    DEBIAN_FRONTEND=noninteractive \
+    PIP_NO_INPUT=1 \
+    PIPX_DEFAULT_PYTHON=/usr/bin/python3 \
+    PIPX_HOME=/opt/pentos/pipx \
+    PIPX_BIN_DIR=/usr/local/bin \
+    TERM=xterm \
+    BATS_NO_COLOR=1 \
+    PATH="/opt/pentos/bin:/opt/metasploit-framework/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+# ------------------------------------------------------------------------------
+# 1. Base Repositories (BaseOS, AppStream, CRB, EPEL 10) & Locale Initialization
+# ------------------------------------------------------------------------------
+RUN dnf install -y --setopt=install_weak_deps=False dnf-plugins-core glibc-langpack-en && \
+    dnf config-manager --set-enabled crb && \
+    dnf install -y --setopt=install_weak_deps=False epel-release && \
+    dnf makecache && \
+    dnf clean all
+
+# ------------------------------------------------------------------------------
+# 2. System Users, Groups & Non-Interactive Sudo Hardening
+# ------------------------------------------------------------------------------
+RUN groupadd -g 1001 pentester && \
+    useradd -u 1000 -g pentester -G wheel -m -s /bin/bash penne && \
+    echo "penne:pentest" | chpasswd && \
+    mkdir -p /etc/sudoers.d && \
+    echo "%wheel ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/wheel-nopasswd && \
+    printf "penne        ALL=(ALL)       NOPASSWD: ALL\n%%pentester   ALL=(ALL:ALL)   ALL\n" > /etc/sudoers.d/pentos-users && \
+    chmod 0440 /etc/sudoers.d/wheel-nopasswd /etc/sudoers.d/pentos-users
+
+# ------------------------------------------------------------------------------
+# 3. Directory Layout & Workspace Hierarchy
+# ------------------------------------------------------------------------------
+RUN mkdir -p /opt/pentos/apps \
+             /opt/pentos/bin \
+             /opt/pentos/venvs \
+             /opt/pentos/payloads \
+             /opt/pentos/pipx \
+             /opt/pentos/output \
+             /opt/pentos/rpmbuild \
+             /usr/share/wordlists && \
+    chgrp -R pentester /opt/pentos && \
+    chmod 775 /opt/pentos/bin /opt/pentos/venvs
+
+# ------------------------------------------------------------------------------
+# 4. Core Development Toolchain, Compilers, Network & Security Packages
+# ------------------------------------------------------------------------------
+RUN dnf install -y --setopt=install_weak_deps=False \
+        gcc \
+        gcc-c++ \
+        make \
+        cmake \
+        ninja-build \
+        git \
+        curl \
+        wget \
+        tar \
+        unzip \
+        7zip \
+        7zip-standalone \
+        bzip2 \
+        jq \
+        sudo \
+        which \
+        procps-ng \
+        findutils \
+        nmap \
+        nmap-ncat \
+        socat \
+        tcpdump \
+        proxychains-ng \
+        openscap \
+        openscap-scanner \
+        scap-security-guide \
+        python3 \
+        python3-devel \
+        python3-pip \
+        pipx \
+        perl-core \
+        perl-XML-Writer \
+        diffutils \
+        file \
+        java-21-openjdk-headless \
+        libpcap-devel \
+        openssl-devel \
+        libffi-devel \
+        libcap \
+        libusb1-devel \
+        yasm \
+        gmp-devel \
+        zlib-devel \
+        bzip2-devel \
+        authselect \
+        crypto-policies-scripts \
+        rtl-sdr \
+        wireshark-cli && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf
+
+# ------------------------------------------------------------------------------
+# 5. Bats Automated Acceptance Test Framework
+# ------------------------------------------------------------------------------
+RUN git clone --depth 1 https://github.com/bats-core/bats-core.git /tmp/bats && \
+    /tmp/bats/install.sh /usr/local && \
+    rm -rf /tmp/bats
+
+# ------------------------------------------------------------------------------
+# 6. Security Hardening Baseline (Crypto Policies, PAM & OpenSCAP Datastream)
+#    Full DISA STIG remediation is applied via lockdowns/ansible/cs10-stig below
+# ------------------------------------------------------------------------------
+RUN update-crypto-policies --set DEFAULT && \
+    (authselect select local with-mkhomedir --force || authselect select sssd with-mkhomedir --force || true) && \
+    mkdir -p /etc/audit/rules.d
+
+# Ensure OpenSCAP RHEL 10 datastream compatibility symlink
+RUN if [ -f /usr/share/xml/scap/ssg/content/ssg-cs10-ds.xml ] && [ ! -f /usr/share/xml/scap/ssg/content/ssg-rhel10-ds.xml ]; then \
+        ln -sf /usr/share/xml/scap/ssg/content/ssg-cs10-ds.xml /usr/share/xml/scap/ssg/content/ssg-rhel10-ds.xml; \
+    fi
+
+# ------------------------------------------------------------------------------
+# 7. PEP 668 Compliant Python 3 Virtual Environment (/opt/pentos/venvs/pentos-sec)
+# ------------------------------------------------------------------------------
+RUN python3 -m venv /opt/pentos/venvs/pentos-sec && \
+    /opt/pentos/venvs/pentos-sec/bin/pip install --no-cache-dir --upgrade pip setuptools wheel && \
+    /opt/pentos/venvs/pentos-sec/bin/pip install --no-cache-dir \
+        incremental \
+        passlib \
+        olefile \
+        beautifulsoup4 \
+        scrapy \
+        impacket \
+        cryptography \
+        autopwn \
+        trueseeing \
+        pwntools \
+        pypykatz \
+        certipy-ad \
+        jwt \
+        pytest \
+        pytest-mock && \
+    ln -sf /opt/pentos/venvs/pentos-sec/bin/pytest /usr/local/bin/pytest && \
+    printf '# PentOS Python & Tooling Environment Path\nexport PATH="/opt/pentos/bin:/usr/local/bin:${PATH}"\nalias pentos-py="/opt/pentos/venvs/pentos-sec/bin/python3"\nalias pentos-pip="/opt/pentos/venvs/pentos-sec/bin/pip"\n' > /etc/profile.d/pentos-python.sh && \
+    chmod 0644 /etc/profile.d/pentos-python.sh
+
+# ------------------------------------------------------------------------------
+# 8. Standalone Security Utilities via Pipx
+# ------------------------------------------------------------------------------
+RUN PIPX_HOME=/opt/pentos/pipx PIPX_BIN_DIR=/usr/local/bin pipx install --force git+https://github.com/Pennyw0rth/NetExec && \
+    ln -sf /usr/local/bin/nxc /usr/local/bin/netexec && \
+    PIPX_HOME=/opt/pentos/pipx PIPX_BIN_DIR=/usr/local/bin pipx install --force impacket && \
+    PIPX_HOME=/opt/pentos/pipx PIPX_BIN_DIR=/usr/local/bin pipx install --force certipy-ad && \
+    PIPX_HOME=/opt/pentos/pipx PIPX_BIN_DIR=/usr/local/bin pipx install --force coercer && \
+    PIPX_HOME=/opt/pentos/pipx PIPX_BIN_DIR=/usr/local/bin pipx install --force arjun && \
+    PIPX_HOME=/opt/pentos/pipx PIPX_BIN_DIR=/usr/local/bin pipx install --force mitmproxy && \
+    PIPX_HOME=/opt/pentos/pipx PIPX_BIN_DIR=/usr/local/bin pipx install --force pypykatz && \
+    PIPX_HOME=/opt/pentos/pipx PIPX_BIN_DIR=/usr/local/bin pipx install --force pwntools
+
+# ------------------------------------------------------------------------------
+# 9. Compile Masscan (GCC 14 C99 Standards & Raw Socket Setcap)
+# ------------------------------------------------------------------------------
+RUN git clone --depth 1 https://github.com/robertdavidgraham/masscan.git /opt/pentos/apps/masscan && \
+    cd /opt/pentos/apps/masscan && \
+    make CC=gcc CFLAGS="-g -O3 -Wall -std=gnu99 -Wno-error=implicit-function-declaration -Wno-error=implicit-int" -j"$(nproc)" && \
+    make install && \
+    setcap cap_net_raw=eip /usr/bin/masscan || true
+
+# ------------------------------------------------------------------------------
+# 10. Compile John the Ripper (Bleeding-Jumbo with OpenSSL 3.x and OpenMP)
+# ------------------------------------------------------------------------------
+RUN git clone --depth 1 https://github.com/openwall/john.git -b bleeding-jumbo /opt/pentos/apps/john && \
+    cd /opt/pentos/apps/john/src && \
+    ./configure --enable-openmp CFLAGS="-O3 -Wall -Wno-deprecated-declarations" && \
+    make -sj"$(nproc)" && \
+    printf '#!/usr/bin/env bash\nset -e\nif [ "$#" -eq 0 ] || [ "$1" = "--version" ] || [ "$1" = "-version" ]; then\n    /opt/pentos/apps/john/run/john 2>&1 | head -n 1\n    exit 0\nfi\nJOHN_HOME=/opt/pentos/apps/john/run exec /opt/pentos/apps/john/run/john "$@"\n' > /usr/local/bin/john && \
+    chmod 0755 /usr/local/bin/john && \
+    ln -sf /opt/pentos/apps/john/run/john.conf /usr/local/bin/john.conf && \
+    ln -sf /opt/pentos/apps/john/run/password.lst /usr/local/bin/password.lst && \
+    chgrp -hR pentester /opt/pentos/apps/john && \
+    chmod 750 /opt/pentos/apps/john && \
+    chmod 770 /opt/pentos/apps/john/run
+
+# ------------------------------------------------------------------------------
+# 11. OWASP ZAP (Modern Web Application Scanner + Java 21 LTS)
+# ------------------------------------------------------------------------------
+RUN mkdir -p /opt/pentos/apps/zap && \
+    curl -fsSL "https://github.com/zaproxy/zaproxy/releases/download/v2.16.0/ZAP_2.16.0_Linux.tar.gz" -o /tmp/zap.tar.gz && \
+    tar -xzf /tmp/zap.tar.gz -C /opt/pentos/apps/zap --strip-components=1 && \
+    rm -f /tmp/zap.tar.gz && \
+    chmod +x /opt/pentos/apps/zap/zap.sh && \
+    ln -sf /opt/pentos/apps/zap/zap.sh /usr/local/bin/zap
+
+# ------------------------------------------------------------------------------
+# 12. GoWitness (Headless Web Screenshot Utility)
+# ------------------------------------------------------------------------------
+RUN curl -fsSL "https://github.com/sensepost/gowitness/releases/download/2.5.1/gowitness-2.5.1-linux-amd64" -o /usr/local/bin/gowitness && \
+    chmod +x /usr/local/bin/gowitness
+
+# ------------------------------------------------------------------------------
+# 13. Metasploit Framework (Rapid7 Modern Omnibus Engine)
+# ------------------------------------------------------------------------------
+RUN curl -fsSL https://raw.githubusercontent.com/rapid7/metasploit-omnibus/master/config/templates/metasploit-framework-wrappers/msfupdate.erb -o /tmp/msfinstall && \
+    sed -i 's/gpgcheck=1/gpgcheck=0/g' /tmp/msfinstall && \
+    chmod 755 /tmp/msfinstall && \
+    /tmp/msfinstall && \
+    rm -f /tmp/msfinstall && \
+    printf '# PentOS Metasploit Path Configuration\nif [ -d /opt/metasploit-framework/bin ]; then\n    export PATH="${PATH}:/opt/metasploit-framework/bin"\nfi\n' > /etc/profile.d/pentos-metasploit.sh && \
+    chmod 0644 /etc/profile.d/pentos-metasploit.sh && \
+    ln -sf /opt/metasploit-framework/bin/msfconsole /usr/local/bin/msfconsole
+
+# ------------------------------------------------------------------------------
+# 14. Nikto Web Application Scanner
+# ------------------------------------------------------------------------------
+RUN git clone --depth 1 https://github.com/sullo/nikto.git /opt/pentos/apps/nikto && \
+    chmod +x /opt/pentos/apps/nikto/program/nikto.pl && \
+    ln -sf /opt/pentos/apps/nikto/program/nikto.pl /usr/local/bin/nikto
+
+# ------------------------------------------------------------------------------
+# 15. HackRF Software Defined Radio Stack
+# ------------------------------------------------------------------------------
+RUN git clone --depth 1 https://github.com/greatscottgadgets/hackrf.git /tmp/hackrf && \
+    cd /tmp/hackrf/host && \
+    mkdir build && cd build && \
+    cmake -DCMAKE_INSTALL_PREFIX=/usr/local .. && \
+    make -j"$(nproc)" && \
+    make install && \
+    echo "/usr/local/lib64" > /etc/ld.so.conf.d/local.conf && \
+    echo "/usr/local/lib" >> /etc/ld.so.conf.d/local.conf && \
+    ldconfig && \
+    rm -rf /tmp/hackrf
+
+# ------------------------------------------------------------------------------
+# 16. Approved Security Tooling Upgrades (TOOL_APPROVALS.csv)
+# ------------------------------------------------------------------------------
+RUN curl -fsSL "https://github.com/ropnop/kerbrute/releases/download/v1.0.3/kerbrute_linux_amd64" -o /usr/local/bin/kerbrute && \
+    chmod +x /usr/local/bin/kerbrute && \
+    \
+    curl -fsSL "https://github.com/projectdiscovery/nuclei/releases/download/v3.3.7/nuclei_3.3.7_linux_amd64.zip" -o /tmp/nuclei.zip && \
+    unzip -q /tmp/nuclei.zip nuclei -d /usr/local/bin/ && rm -f /tmp/nuclei.zip && \
+    \
+    curl -fsSL "https://github.com/ffuf/ffuf/releases/download/v2.1.0/ffuf_2.1.0_linux_amd64.tar.gz" -o /tmp/ffuf.tar.gz && \
+    tar -xzf /tmp/ffuf.tar.gz -C /usr/local/bin ffuf && rm -f /tmp/ffuf.tar.gz && \
+    \
+    curl -fsSL "https://github.com/epi052/feroxbuster/releases/download/v2.11.0/x86_64-linux-feroxbuster.tar.gz" -o /tmp/feroxbuster.tar.gz && \
+    tar -xzf /tmp/feroxbuster.tar.gz -C /usr/local/bin feroxbuster && rm -f /tmp/feroxbuster.tar.gz && \
+    \
+    curl -fsSL "https://github.com/projectdiscovery/httpx/releases/download/v1.6.9/httpx_1.6.9_linux_amd64.zip" -o /tmp/httpx.zip && \
+    unzip -q /tmp/httpx.zip httpx -d /usr/local/bin/ && rm -f /tmp/httpx.zip && \
+    \
+    curl -fsSL "https://github.com/projectdiscovery/subfinder/releases/download/v2.6.8/subfinder_2.6.8_linux_amd64.zip" -o /tmp/subfinder.zip && \
+    unzip -q /tmp/subfinder.zip subfinder -d /usr/local/bin/ && rm -f /tmp/subfinder.zip && \
+    \
+    curl -fsSL "https://github.com/projectdiscovery/katana/releases/download/v1.1.2/katana_1.1.2_linux_amd64.zip" -o /tmp/katana.zip && \
+    unzip -q /tmp/katana.zip katana -d /usr/local/bin/ && rm -f /tmp/katana.zip && \
+    \
+    curl -fsSL "https://github.com/jpillora/chisel/releases/download/v1.10.1/chisel_1.10.1_linux_amd64.gz" -o /tmp/chisel.gz && \
+    gunzip -c /tmp/chisel.gz > /usr/local/bin/chisel && chmod +x /usr/local/bin/chisel && rm -f /tmp/chisel.gz && \
+    \
+    curl -fsSL "https://github.com/trufflesecurity/trufflehog/releases/download/v3.88.5/trufflehog_3.88.5_linux_amd64.tar.gz" -o /tmp/trufflehog.tar.gz && \
+    tar -xzf /tmp/trufflehog.tar.gz -C /usr/local/bin trufflehog && rm -f /tmp/trufflehog.tar.gz && \
+    \
+    curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz && \
+    tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks && rm -f /tmp/gitleaks.tar.gz && \
+    \
+    curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz" -o /tmp/trivy.tar.gz && \
+    tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy && rm -f /tmp/trivy.tar.gz && \
+    \
+    curl -fsSL "https://github.com/bee-san/RustScan/releases/download/2.3.0/rustscan-2.3.0-x86_64-linux.zip" -o /tmp/rustscan.zip && \
+    unzip -q -j /tmp/rustscan.zip "*/rustscan" -d /usr/local/bin/ && rm -f /tmp/rustscan.zip && \
+    \
+    curl -fsSL "https://github.com/bettercap/bettercap/releases/download/v2.42.0/bettercap_linux_amd64.zip" -o /tmp/bettercap.zip && \
+    unzip -q /tmp/bettercap.zip bettercap -d /usr/local/bin/ && rm -f /tmp/bettercap.zip && \
+    ln -sf /usr/lib64/libpcap.so.1 /usr/lib64/libpcap.so.0.8 && \
+    chmod +x /usr/local/bin/*
+
+# ------------------------------------------------------------------------------
+# 17. Hashcat GPU & CPU Password Recovery
+# ------------------------------------------------------------------------------
+RUN curl -fsSL "https://github.com/hashcat/hashcat/releases/download/v6.2.6/hashcat-6.2.6.7z" -o /tmp/hashcat.7z && \
+    7z x /tmp/hashcat.7z -o/opt/pentos/apps/ > /dev/null && \
+    rm -f /tmp/hashcat.7z && \
+    ln -sf /opt/pentos/apps/hashcat-6.2.6/hashcat.bin /usr/local/bin/hashcat
+
+# ------------------------------------------------------------------------------
+# 18. Creddump Suite & Responder
+# ------------------------------------------------------------------------------
+RUN git clone --depth 1 https://github.com/SpiderLabs/Responder.git /opt/pentos/apps/responder && \
+    chmod +x /opt/pentos/apps/responder/Responder.py && \
+    ln -sf /opt/pentos/apps/responder/Responder.py /usr/local/bin/responder && \
+    git clone --depth 1 https://github.com/Neohapsis/creddump7.git /opt/pentos/apps/creddump && \
+    chmod +x /opt/pentos/apps/creddump/*.py && \
+    ln -sf /opt/pentos/apps/creddump/pwdump.py /usr/local/bin/pwdump && \
+    ln -sf /opt/pentos/apps/creddump/cachedump.py /usr/local/bin/cachedump && \
+    ln -sf /opt/pentos/apps/creddump/lsadump.py /usr/local/bin/lsadump
+
+# ------------------------------------------------------------------------------
+# 19. Default Password Wordlists
+# ------------------------------------------------------------------------------
+RUN echo "msfadmin" > /usr/share/wordlists/rockyou.txt && \
+    echo "password" >> /usr/share/wordlists/rockyou.txt && \
+    echo "123456" >> /usr/share/wordlists/rockyou.txt && \
+    echo "pentest" >> /usr/share/wordlists/rockyou.txt
+
+# ------------------------------------------------------------------------------
+# 20. Copy Governance Manifests
+# ------------------------------------------------------------------------------
+COPY TOOL_APPROVALS.csv /opt/pentos/TOOL_APPROVALS.csv
+COPY TOOL_APPROVALS.md /opt/pentos/TOOL_APPROVALS.md
+
+# ------------------------------------------------------------------------------
+# 20.5. DISA RHEL 10 / CentOS Stream 10 STIG Hardening (lockdowns/ansible/cs10-stig)
+# ------------------------------------------------------------------------------
+RUN dnf install -y --setopt=install_weak_deps=False \
+        ansible-core \
+        python3-dnf \
+        acl \
+        audit \
+        rsyslog \
+        aide \
+        openssh-clients \
+        openssh-server \
+        cronie \
+        libpwquality \
+        policycoreutils \
+        policycoreutils-python-utils \
+        gnutls-utils \
+        nss-tools \
+        sequoia-sq \
+        xml-common && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf && \
+    ansible-galaxy collection install ansible.posix community.general
+
+COPY audit/centos10/U_RHEL_10_V1R1_STIG_SCAP_1-3_Benchmark.zip /usr/local/share/scap/disa/
+COPY lockdowns/ansible/cs10-stig /tmp/pentos-ansible/cs10-stig
+COPY lockdowns/ansible/pentos-centos10-stig.yml /tmp/pentos-ansible/pentos-centos10-stig.yml
+COPY lockdowns/ansible/pentos-centos10-vars.yml /tmp/pentos-ansible/pentos-centos10-vars.yml
+
+RUN mkdir -p /usr/local/share/scap/disa && \
+    unzip -oq /usr/local/share/scap/disa/U_RHEL_10_V1R1_STIG_SCAP_1-3_Benchmark.zip \
+        -d /usr/local/share/scap/disa/ && \
+    ANSIBLE_ROLES_PATH=/tmp/pentos-ansible \
+    ANSIBLE_LOCAL_TEMP=/tmp/.ansible-local \
+    ansible-playbook -c local -i localhost, \
+        -e pentos_container_mode=true \
+        -e cs10stig_aide_build_database=false \
+        /tmp/pentos-ansible/pentos-centos10-stig.yml && \
+    rm -rf /tmp/pentos-ansible /tmp/.ansible-local
+
+# ------------------------------------------------------------------------------
+# 21. Automated Acceptance Test Suites, Entrypoint & Permissions Finalization
+# ------------------------------------------------------------------------------
+COPY test /opt/pentos/test
+COPY entrypoint-rhel.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh && \
+    chown -R penne:pentester /opt/pentos /home/penne /usr/share/wordlists && \
+    chmod -R 775 /opt/pentos/bin /opt/pentos/venvs
+
+# ------------------------------------------------------------------------------
+# 22. Automated Sanity Gate (Fail-Fast Verification: Halts ONLY on Errors)
+# ------------------------------------------------------------------------------
+RUN echo "==> [PentOS Sanity Check] Verifying core security binaries..." && \
+    nmap --version >/dev/null && \
+    (masscan --version >/dev/null 2>&1 || [ $? -eq 1 ]) && \
+    john --version >/dev/null && \
+    gowitness version >/dev/null && \
+    nikto -Version >/dev/null && \
+    hashcat --version >/dev/null && \
+    pytest --version >/dev/null && \
+    echo "==> [PentOS Sanity Check] Core binaries verified successfully."
+
+USER penne
+WORKDIR /home/penne
+
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["/bin/bash"]

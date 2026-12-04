@@ -1,2 +1,0 @@
-
-echo > /etc/securetty

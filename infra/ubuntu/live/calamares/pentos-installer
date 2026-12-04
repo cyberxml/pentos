@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# PentOS Live GUI Installer Launcher
+set -e
+
+# Allow root client connection to active user's Xwayland / X11 display
+if command -v xhost >/dev/null 2>&1; then
+    xhost +si:localuser:root >/dev/null 2>&1 || true
+fi
+
+# Ensure root has a dedicated, writable XDG runtime directory with 0700 permissions
+export XDG_RUNTIME_DIR="/tmp/runtime-root"
+sudo mkdir -p "${XDG_RUNTIME_DIR}"
+sudo chmod 0700 "${XDG_RUNTIME_DIR}"
+sudo chown 0:0 "${XDG_RUNTIME_DIR}"
+
+# Force Qt to use XCB (via Xwayland) to eliminate Wayland socket auth errors and missing plugin aborts
+export QT_QPA_PLATFORM="xcb"
+
+# Launch Calamares installer as root (unset penne's user D-Bus session address)
+exec sudo -E env -u DBUS_SESSION_BUS_ADDRESS QT_QPA_PLATFORM="xcb" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR}" /usr/bin/calamares "$@"
